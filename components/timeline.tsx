@@ -69,19 +69,44 @@ function AlertImages({ urls }: { urls: string[] }) {
   );
 }
 
-export function AlertCard({ alert }: { alert: Alert }) {
+/**
+ * The author's avatar is only known on routes that read a profile (the feed
+ * route). The home page has no profile to read, so it passes nothing and the
+ * monogram stays. Anything that is not absolute https: is ignored rather than
+ * handed to src.
+ */
+function avatarSrc(url: string | null | undefined): string | null {
+  return url && /^https:\/\//i.test(url) ? url : null;
+}
+
+export function AlertCard({ alert, avatar }: { alert: Alert; avatar?: string | null }) {
   const handle = handleLabel(alert.handle);
+  const src = avatarSrc(avatar);
 
   return (
     <li className="group rounded-2xl bg-white p-5 ring-1 ring-black/5 transition duration-200 hover:shadow-lg hover:shadow-black/5 hover:ring-black/15 dark:bg-zinc-900 dark:ring-white/10 dark:hover:shadow-black/40 dark:hover:ring-white/20">
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            aria-hidden
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-xs font-semibold uppercase text-white dark:bg-zinc-100 dark:text-zinc-900"
-          >
-            {initialFor(alert.handle)}
-          </span>
+          {src ? (
+            /* eslint-disable-next-line @next/next/no-img-element -- remote host is not known ahead of time */
+            <img
+              src={src}
+              alt=""
+              width={32}
+              height={32}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              className="h-8 w-8 shrink-0 rounded-full object-cover ring-1 ring-black/10 dark:ring-white/15"
+            />
+          ) : (
+            <span
+              aria-hidden
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-xs font-semibold uppercase text-white dark:bg-zinc-100 dark:text-zinc-900"
+            >
+              {initialFor(alert.handle)}
+            </span>
+          )}
           <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
             {handle}
           </span>
@@ -128,13 +153,20 @@ export function AlertCard({ alert }: { alert: Alert }) {
   );
 }
 
-export function Timeline({ alerts }: { alerts: Alert[] }) {
+export function Timeline({
+  alerts,
+  avatar,
+}: {
+  alerts: Alert[];
+  avatar?: string | null;
+}) {
   return (
     <ul className="space-y-3">
       {alerts.map((alert) => (
         <AlertCard
           key={`${alert.handle}-${alert.date}-${alert.text.slice(0, 24)}`}
           alert={alert}
+          avatar={avatar}
         />
       ))}
     </ul>
