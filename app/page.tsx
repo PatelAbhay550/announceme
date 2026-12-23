@@ -14,7 +14,39 @@ type Alert = {
   date: string;
   text: string;
   link?: string;
+  images: string[];
 };
+
+/**
+ * Image URLs come out of Redis and are therefore untrusted. Only absolute
+ * `https://` URLs are allowed through: a `javascript:` or `data:` value in
+ * `src` would otherwise be honoured by the browser, and a protocol-relative
+ * `//host/x.png` would slip past a naive `startsWith('http')` check.
+ *
+ * Accepts both the current `images: string[]` shape and a legacy single
+ * `image` string, then de-duplicates and caps the result.
+ */
+function safeImages(...sources: unknown[]): string[] {
+  const out: string[] = [];
+  const MAX_IMAGES = 4;
+
+  for (const source of sources) {
+    const candidates = Array.isArray(source) ? source : [source];
+
+    for (const candidate of candidates) {
+      if (typeof candidate !== 'string') continue;
+
+      const url = candidate.trim();
+      if (!/^https:\/\//i.test(url)) continue;
+      if (out.includes(url)) continue;
+
+      out.push(url);
+      if (out.length === MAX_IMAGES) return out;
+    }
+  }
+
+  return out;
+}
 
 /**
  * Redis entries are untrusted JSON: a single malformed record should not
@@ -27,19 +59,19 @@ function parseAlerts(raw: unknown[]): Alert[] {
     try {
       const parsed: unknown = typeof item === 'string' ? JSON.parse(item) : item;
 
-      if (
-        parsed &&
-        typeof parsed === 'object' &&
-        typeof (parsed as Partial<Alert>).text === 'string'
-      ) {
-        const alert = parsed as Partial<Alert>;
-        out.push({
-          handle: typeof alert.handle === 'string' ? alert.handle : 'unknown',
-          date: typeof alert.date === 'string' ? alert.date : new Date().toISOString(),
-          text: alert.text as string,
-          link: typeof alert.link === 'string' ? alert.link : undefined,
-        });
-      }
+      if (!parsed || typeof parsed !== 'object') continue;
+
+      const record = parsed as Record<string, unknown>;
+      if (typeof record.text !== 'string') continue;
+
+      out.push({
+        handle: typeof record.handle === 'string' ? record.handle : 'unknown',
+        date: typeof record.date === 'string' ? record.date : new Date().toISOString(),
+        text: record.text,
+        link: typeof record.link === 'string' ? record.link : undefined,
+        // `image` is the legacy single-image field; `images` is the current one.
+        images: safeImages(record.images, record.image),
+      });
     } catch {
       // Skip malformed entry.
     }
@@ -99,6 +131,45 @@ function linkify(text: string): ReactNode[] {
       </a>
     );
   });
+}
+
+/**
+ * Attached images. A single image keeps its natural aspect ratio; in a grid
+ * every cell is forced square so a mixed set still lines up.
+ *
+ * Plain <img> rather than next/image: the host is whatever the writer stores
+ * (pbs.twimg.com today), so next/image would need `remotePatterns` guesses and
+ * would throw at runtime for any host not listed.
+ */
+function AlertImages({ urls }: { urls: string[] }) {
+  if (urls.length === 0) return null;
+
+  const single = urls.length === 1;
+
+  return (
+    <div className={single ? 'mt-3' : 'mt-3 grid grid-cols-2 gap-2'}>
+      {urls.map((url) => (
+        <a
+          key={url}
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Open attached image in a new tab"
+          className="block overflow-hidden rounded-xl ring-1 ring-black/5 transition duration-200 hover:ring-black/20 dark:ring-white/10 dark:hover:ring-white/25"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element -- remote host is not known ahead of time */}
+          <img
+            src={url}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className={single ? 'h-auto w-full' : 'aspect-square w-full object-cover'}
+          />
+        </a>
+      ))}
+    </div>
+  );
 }
 
 export default async function HomePage() {
@@ -183,6 +254,8 @@ export default async function HomePage() {
                 <p className="text-sm leading-relaxed whitespace-pre-line [overflow-wrap:anywhere] text-zinc-700 dark:text-zinc-300">
                   {linkify(alert.text)}
                 </p>
+
+                <AlertImages urls={alert.images} />
 
                 {alert.link && (
                   <a
