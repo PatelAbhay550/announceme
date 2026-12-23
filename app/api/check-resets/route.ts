@@ -11,10 +11,9 @@ const redis = Redis.fromEnv();
 
 const FEEDS = [
   { handle: '@thsottiaux', url: 'https://xitter.gq/thsottiaux/rss' },
-  { handle: '@sama', url: 'https://xitter.gq' },
+  { handle: '@sama', url: 'https://xitter.gq/sama/rss' },
 ];
 
-// High-signal phrases matched against Tibo's actual reset announcements
 const RESET_PATTERNS = [
   /\breset(s|ting)?\b/i,
   /\bback to 100%/i,
@@ -24,9 +23,16 @@ const RESET_PATTERNS = [
   /\blimit(s)? refreshed\b/i,
 ];
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 async function sendTelegramAlert(text: string) {
-  const url = `https://telegram.org{process.env.TELEGRAM_BOT_TOKEN}/sendMessage`;
-  await fetch(url, {
+  const url = `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`;
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -36,6 +42,11 @@ async function sendTelegramAlert(text: string) {
       disable_web_page_preview: true,
     }),
   });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Telegram API error: ${errText}`);
+  }
 }
 
 export async function GET(request: Request) {
@@ -54,7 +65,6 @@ export async function GET(request: Request) {
         const title = item.title || '';
         const snippet = item.contentSnippet || '';
 
-        // Skip casual replies to other users unless it's a self-thread
         if (title.startsWith('R to @') && !title.startsWith(`R to ${source.handle}`)) {
           continue;
         }
@@ -66,12 +76,9 @@ export async function GET(request: Request) {
         const alreadySeen = await redis.sismember('seen_reset_tweets', item.guid);
         if (alreadySeen) continue;
 
-        await redis.sadd('seen_reset_tweets', item.guid);
-
-        // Convert xitter.gq link back to official x.com link
         const xLink = item.link
           ? item.link.replace('https://xitter.gq', 'https://x.com')
-          : `https://x.com{source.handle.replace('@', '')}/status/${item.guid}`;
+          : `https://x.com/${source.handle.replace('@', '')}/status/${item.guid}`;
 
         const cleanText = snippet.split('—')[0].trim() || title;
 
@@ -83,17 +90,18 @@ export async function GET(request: Request) {
           link: xLink,
         };
 
+        await sendTelegramAlert(
+          `🚨 <b>ChatGPT Limit Reset Detected</b> (${source.handle})\n\n${escapeHtml(cleanText)}\n\n<a href="${xLink}">Open on X</a>`
+        );
+
+        await redis.sadd('seen_reset_tweets', item.guid);
         await redis.lpush('recent_reset_alerts', JSON.stringify(alertEntry));
         await redis.ltrim('recent_reset_alerts', 0, 19);
-
-        await sendTelegramAlert(
-          `🚨 <b>ChatGPT Limit Reset Detected</b> (${source.handle})\n\n${cleanText}\n\n<a href="${xLink}">Open on X</a>`
-        );
 
         newAlerts.push(alertEntry);
       }
     } catch (err) {
-      console.error(`Failed to fetch ${source.handle}:`, err);
+      console.error(`Failed to process ${source.handle}:`, err);
     }
   }
 
