@@ -1,4 +1,5 @@
 import { Redis } from '@upstash/redis';
+import type { ReactNode } from 'react';
 
 /**
  * Kept on purpose. This is what makes the feed refresh at all: `lrange` is
@@ -71,6 +72,35 @@ function handleLabel(handle: string): string {
   return handle.startsWith('@') ? handle : `@${handle}`;
 }
 
+/**
+ * Alert text frequently contains a bare URL. Rendered as plain text it has no
+ * break opportunities, so a single long link (57+ characters) overflows the
+ * card and scrolls the whole page sideways on a phone. Splitting it out lets
+ * us wrap it at any character and make it tappable.
+ *
+ * Note: the test regex is intentionally non-global — reusing a /g regex with
+ * .test() is stateful via lastIndex and would alternate true/false.
+ */
+function linkify(text: string): ReactNode[] {
+  return text.split(/(https?:\/\/[^\s]+)/g).map((part, i) => {
+    if (!/^https?:\/\//.test(part)) {
+      return <span key={i}>{part}</span>;
+    }
+
+    return (
+      <a
+        key={i}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="break-all text-blue-600 underline underline-offset-2 hover:no-underline dark:text-blue-400"
+      >
+        {part}
+      </a>
+    );
+  });
+}
+
 export default async function HomePage() {
   let alerts: Alert[] = [];
   let degraded = false;
@@ -88,7 +118,7 @@ export default async function HomePage() {
   return (
     <main className="mx-auto w-full max-w-2xl px-5 py-10 font-sans">
       <header className="mb-8 flex items-start justify-between gap-4 border-b border-black/10 pb-5 dark:border-white/10">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
             ChatGPT Reset Tracker
           </h1>
@@ -150,8 +180,8 @@ export default async function HomePage() {
                   </time>
                 </div>
 
-                <p className="text-sm leading-relaxed whitespace-pre-line text-zinc-700 dark:text-zinc-300">
-                  {alert.text}
+                <p className="text-sm leading-relaxed whitespace-pre-line [overflow-wrap:anywhere] text-zinc-700 dark:text-zinc-300">
+                  {linkify(alert.text)}
                 </p>
 
                 {alert.link && (
