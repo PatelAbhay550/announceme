@@ -1,36 +1,59 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ChatGPT Reset Tracker
 
-## Getting Started
+A small Next.js app that renders recent ChatGPT limit / banked-reset announcements from
+[`@thsottiaux`](https://x.com/thsottiaux) and [`@sama`](https://x.com/sama) as a live feed.
 
-First, run the development server:
+## How it works
+
+`app/page.tsx` is a server component that reads the 10 most recent entries from the Upstash
+Redis list `recent_reset_alerts` (newest first) and renders them as cards.
+
+The page is statically generated and revalidated **every 60 seconds** via
+`export const revalidate = 60`. This is load-bearing: `lrange` is not a `fetch()`, so it does
+not opt the route into dynamic rendering on its own. Without the revalidate window the
+build-time snapshot would be served forever.
+
+If Redis is unreachable or the Upstash environment variables are missing, the read is caught
+and the page renders a degraded notice instead of a 500.
+
+## Data contract
+
+Each item in `recent_reset_alerts` may be either a JSON string or an object. Records that
+cannot be parsed, or that have no string `text`, are skipped rather than crashing the render.
+
+| Field    | Type   | Required | Notes                                  |
+| -------- | ------ | -------- | -------------------------------------- |
+| `text`   | string | yes      | Body of the announcement               |
+| `handle` | string | no       | With or without a leading `@`          |
+| `date`   | string | no       | ISO 8601; defaults to now if missing   |
+| `link`   | string | no       | Rendered as an "Open on X" link        |
+
+## Environment
+
+| Variable               | Used by             |
+| ---------------------- | ------------------- |
+| `UPSTASH_REDIS_REST_URL`   | `Redis.fromEnv()` |
+| `UPSTASH_REDIS_REST_TOKEN` | `Redis.fromEnv()` |
+
+## Local development
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev     # http://localhost:3000
+npm run build    # production build
+npm run lint
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Stack
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS v4 · `@upstash/redis`
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Known gaps
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **No writer in this repository.** Nothing here pushes to `recent_reset_alerts`; the feed is
+  populated by something outside it. Until that ingest path is located or built, the app
+  renders its empty state.
+- **No Telegram integration in this repository.** An earlier version of the empty-state copy
+  claimed notifications were active; that claim has been removed.
+- No cron configuration (`vercel.json`) is committed, and `rss-parser` is a dependency that
+  is currently unused — both point at the ingest layer being unfinished or external.
