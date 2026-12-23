@@ -6,41 +6,58 @@ alongside a profile page for [`@RahulGandhi`](https://x.com/RahulGandhi).
 
 ## Routes
 
-| Route           | Redis list            | Shows                                        |
-| --------------- | --------------------- | -------------------------------------------- |
-| `/`             | `recent_reset_alerts` | 10 newest reset announcements                |
-| `/rahul-gandhi` | `rahul_gandhi_tweets` | Profile header plus up to 50 collected posts |
+| Route           | Source                        | Shows                                            |
+| --------------- | ----------------------------- | ------------------------------------------------ |
+| `/`             | Redis list `recent_reset_alerts` | 10 newest reset announcements                  |
+| `/rahul-gandhi` | RSS bridge, `xitter.gq`       | Profile header plus the posts the feed exposes    |
 
 ## How it works
 
-Each page is a server component that reads its key from Upstash Redis (newest first) and renders
-the entries as cards. The shared parser, sanitiser and card components live in `lib/alerts.ts`,
+`/` is a server component that reads its key from Upstash Redis (newest first) and renders the
+entries as cards. The shared parser, sanitiser and card components live in `lib/alerts.ts`,
 `components/timeline.tsx` and `components/states.tsx`, so the two routes cannot drift apart.
 
 Both pages are statically generated and revalidated **every 60 seconds** via
-`export const revalidate = 60`. This is load-bearing: `lrange` is not a `fetch()`, so it does
-not opt the route into dynamic rendering on its own. Without the revalidate window the
+`export const revalidate = 60`. This is load-bearing: without the revalidate window the
 build-time snapshot would be served forever.
 
-If Redis is unreachable or the Upstash environment variables are missing, the read is caught
-and the page renders a degraded notice instead of a 500.
+If Redis is unreachable or the Upstash environment variables are missing, `/` renders a
+degraded notice instead of a 500.
 
-### Profile header
+### The `/rahul-gandhi` route
 
-`/rahul-gandhi` reads its name, handle, bio and avatar from the account's RSS feed
-(`https://xitter.gq/rahulgandhi/rss`) in `lib/xitter.ts`. Channel `<title>` is split into
-name and handle, `<description>` supplies the bio, and the avatar comes from the channel's
-`<image><url>` block.
+X has no public read API, so both the header and the post list come from the third-party RSS
+bridge in front of the account (`https://xitter.gq/rahulgandhi/rss`) in `lib/xitter.ts`. One
+request supplies everything:
 
-Nothing about the account is stored in this repository, which matters for the avatar: a
-`pbs.twimg.com/profile_images/` URL embeds an upload id, so a pinned string would go stale the
-moment the account changed its photo. The lookup is cached for an hour and bounded by a 5s
-timeout; any failure falls back to the name, handle and monogram avatar.
+| Feed element                                       | Becomes                        |
+| -------------------------------------------------- | ------------------------------ |
+| channel `<title>` (`Rahul Gandhi / @RahulGandhi`)   | name and handle                |
+| channel `<description>`                             | bio (bridge suffix stripped)   |
+| channel `<image><url>`                              | avatar                         |
+| `<item>` `<description>` `<p>` paragraphs           | post text, newline-joined      |
+| `<item>` `<img src>`                                | `images[]`                     |
+| `<item>` `<link>`                                   | "Open on X"                    |
+| `<item>` `<pubDate>`                                | RFC 822 → ISO 8601             |
+
+Posts are sorted newest first — the bridge puts a pinned item at the top regardless of its
+age. The `Pinned: ` marker the bridge prepends to `<title>` is not in the description, so
+bodies are read from `<description>`.
+
+**Nothing about the account is hardcoded.** The avatar in particular is read rather than pinned:
+a `pbs.twimg.com/profile_images/` URL embeds an upload id, so a constant would go stale the
+moment the account changed its photo. The fallback profile (name, handle, monogram avatar)
+exists only so a bridge outage degrades the header instead of blanking the page.
+
+The request is cached for 60s to match the route's revalidate, and bounded by an 8s timeout.
+`failed` is set both on a non-200/timeout **and** on a 200 whose `<items>` no longer yield any
+readable post — a shape change is as bad as an outage, and reporting "no posts collected" would
+hide it.
 
 ## Data contract
 
-Each list entry may be either a JSON string or an object. Records that cannot be parsed, or
-that have no string `text`, are skipped rather than crashing the render.
+Only `/` reads from Redis. Each list entry may be either a JSON string or an object. Records that
+cannot be parsed, or that have no string `text`, are skipped rather than crashing the render.
 
 | Field    | Type     | Required | Notes                                             |
 | -------- | -------- | -------- | ------------------------------------------------- |
@@ -51,14 +68,17 @@ that have no string `text`, are skipped rather than crashing the render.
 | `images` | string[] | no       | Up to 4 `https://` URLs; rendered below the text   |
 
 `image` (a single string) is accepted as a legacy alias for `images`. URLs that are not
-absolute `https://` are dropped before reaching `src`.
+absolute `https://` are dropped before reaching `src`. The same `Alert` shape is what
+`lib/xitter.ts` produces from the RSS feed, so both routes render through one card component.
 
 ## Environment
 
-| Variable               | Used by             |
-| ---------------------- | ------------------- |
-| `UPSTASH_REDIS_REST_URL`   | `Redis.fromEnv()` |
-| `UPSTASH_REDIS_REST_TOKEN` | `Redis.fromEnv()` |
+| Variable                   | Used by             |
+| -------------------------- | ------------------- |
+| `UPSTASH_REDIS_REST_URL`   | `Redis.fromEnv()`   |
+| `UPSTASH_REDIS_REST_TOKEN` | `Redis.fromEnv()`   |
+
+Only `/` needs these. `/rahul-gandhi` renders without any environment configuration.
 
 ## Local development
 
@@ -75,14 +95,16 @@ Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS v4 · `@upstas
 
 ## Known gaps
 
-- **No writer in this repository.** Nothing here pushes to either Redis list; both feeds are
-  populated by something outside it. Until that ingest path is located or built, both routes
-  render their empty state — including `/rahul-gandhi`, whose header is live but whose post
-  list is not.
+- **`/` has no writer in this repository.** Nothing here pushes to `recent_reset_alerts`; that
+  feed is populated by something outside the repo. Until that ingest path is located or built,
+  the home route renders its empty state.
 - **The profile feed is a third-party bridge.** `xitter.gq` is unaffiliated with X and could
-  change shape or disappear. Parsing is deliberately shallow and every failure path returns
-  the fallback profile rather than throwing.
+  change shape or disappear. Parsing is deliberately shallow, every failure path returns the
+  fallback profile, and only the most recent items are exposed — there is no pagination, so
+  "all posts" means "what the feed currently returns".
+- **Post links point at `xitter.gq`**, not `x.com`, because that is what the feed emits. The
+  card CTA still reads "Open on X".
 - **No Telegram integration in this repository.** An earlier version of the empty-state copy
   claimed notifications were active; that claim has been removed.
-- No cron configuration (`vercel.json`) is committed, and `rss-parser` is a dependency that
-  is currently unused — both point at the ingest layer being unfinished or external.
+- `rss-parser` is a dependency that is still unused — the feed is parsed with a small
+  hand-rolled reader in `lib/xitter.ts` to avoid pinning a parser to one bridge's quirks.
