@@ -1,5 +1,11 @@
 import { Redis } from '@upstash/redis';
 
+/**
+ * Kept on purpose. This is what makes the feed refresh at all: `lrange` is
+ * not a `fetch()`, so it does not opt the route into dynamic rendering. The
+ * page is prerendered at build time and re-rendered at most every 60s —
+ * without this window the build-time snapshot would be served forever.
+ */
 export const revalidate = 60;
 
 type Alert = {
@@ -60,6 +66,11 @@ function timeAgo(iso: string): string {
   return `${Math.round(hrs / 24)}d ago`;
 }
 
+/** Handles arrive both with and without the leading @. */
+function handleLabel(handle: string): string {
+  return handle.startsWith('@') ? handle : `@${handle}`;
+}
+
 export default async function HomePage() {
   let alerts: Alert[] = [];
   let degraded = false;
@@ -75,59 +86,100 @@ export default async function HomePage() {
   }
 
   return (
-    <main className="max-w-2xl mx-auto p-6 font-sans">
-      <div className="mb-8 border-b border-black/10 pb-4 dark:border-white/10">
-        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-50">
-          ChatGPT Reset Tracker
-        </h1>
-        <p className="text-sm text-zinc-500 mt-1 dark:text-zinc-400">
-          Monitoring @thsottiaux &amp; @sama for global limit and banked resets
-        </p>
-      </div>
+    <main className="mx-auto w-full max-w-2xl px-5 py-10 font-sans">
+      <header className="mb-8 flex items-start justify-between gap-4 border-b border-black/10 pb-5 dark:border-white/10">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+            ChatGPT Reset Tracker
+          </h1>
+          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+            Monitoring @thsottiaux &amp; @sama for global limit and banked resets
+          </p>
+        </div>
+
+        {alerts.length > 0 && (
+          <span className="shrink-0 rounded-full bg-zinc-100 px-3 py-1 text-xs font-medium tabular-nums text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+            {alerts.length} {alerts.length === 1 ? 'reset' : 'resets'}
+          </span>
+        )}
+      </header>
 
       {degraded ? (
-        <div className="p-6 rounded-lg text-center text-sm bg-amber-50 text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-900">
-          Couldn&apos;t load recent alerts right now. Retrying automatically.
+        <div className="rounded-2xl bg-amber-50 p-6 text-center text-sm text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-900">
+          Couldn&apos;t load recent alerts right now. This page refreshes on its
+          own, so check back in a moment.
         </div>
       ) : alerts.length === 0 ? (
-        <div className="p-6 rounded-lg text-center text-sm bg-zinc-50 text-zinc-600 ring-1 ring-black/5 dark:bg-zinc-900 dark:text-zinc-400 dark:ring-white/10">
-          No limit resets logged yet. Telegram notifications are active.
+        <div className="rounded-2xl bg-zinc-50 p-8 text-center ring-1 ring-black/5 dark:bg-zinc-900 dark:ring-white/10">
+          <p className="text-sm font-medium text-zinc-700 dark:text-zinc-200">
+            No limit resets logged yet
+          </p>
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+            New alerts appear here within a minute of being detected.
+          </p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {alerts.map((alert) => (
-            <div
-              key={`${alert.handle}-${alert.date}-${alert.text.slice(0, 24)}`}
-              className="p-4 rounded-lg shadow-sm bg-white ring-1 ring-black/5 dark:bg-zinc-900 dark:ring-white/10"
-            >
-              <div className="flex justify-between items-center text-xs text-zinc-500 mb-2 dark:text-zinc-400">
-                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
-                  {alert.handle}
-                </span>
-                <time
-                  dateTime={alert.date}
-                  title={new Date(alert.date).toUTCString()}
-                  className="tabular-nums"
-                >
-                  {timeAgo(alert.date)}
-                </time>
-              </div>
-              <p className="text-zinc-800 text-sm whitespace-pre-line dark:text-zinc-300">
-                {alert.text}
-              </p>
-              {alert.link && (
-                <a
-                  href={alert.link}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-block mt-3 text-xs font-medium text-blue-600 hover:underline underline-offset-2 dark:text-blue-400"
-                >
-                  Open original post on X →
-                </a>
-              )}
-            </div>
-          ))}
-        </div>
+        <ul className="space-y-3">
+          {alerts.map((alert) => {
+            const handle = handleLabel(alert.handle);
+
+            return (
+              <li
+                key={`${alert.handle}-${alert.date}-${alert.text.slice(0, 24)}`}
+                className="group rounded-2xl bg-white p-5 ring-1 ring-black/5 transition duration-200 hover:shadow-lg hover:shadow-black/5 hover:ring-black/15 dark:bg-zinc-900 dark:ring-white/10 dark:hover:shadow-black/40 dark:hover:ring-white/20"
+              >
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span
+                      aria-hidden
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-xs font-semibold uppercase text-white dark:bg-zinc-100 dark:text-zinc-900"
+                    >
+                      {handle.replace('@', '').charAt(0)}
+                    </span>
+                    <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                      {handle}
+                    </span>
+                  </div>
+
+                  <time
+                    dateTime={alert.date}
+                    title={new Date(alert.date).toUTCString()}
+                    className="shrink-0 text-xs tabular-nums text-zinc-500 dark:text-zinc-400"
+                  >
+                    {timeAgo(alert.date)}
+                  </time>
+                </div>
+
+                <p className="text-sm leading-relaxed whitespace-pre-line text-zinc-700 dark:text-zinc-300">
+                  {alert.text}
+                </p>
+
+                {alert.link && (
+                  <a
+                    href={alert.link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-4 inline-flex items-center gap-1 text-xs font-medium text-blue-600 underline-offset-2 hover:underline dark:text-blue-400"
+                  >
+                    Open on X
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="h-3 w-3 transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
+                    >
+                      <path d="M7 17 17 7M9 7h8v8" />
+                    </svg>
+                  </a>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
     </main>
   );
