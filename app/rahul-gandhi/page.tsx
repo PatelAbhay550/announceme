@@ -14,9 +14,9 @@ import { Timeline } from '@/components/timeline';
 export const revalidate = 60;
 
 /**
- * Filled in at request time from the account's RSS feed; this constant only
- * supplies field names for generateMetadata when the feed is unreachable.
- * `name` and `handle` come back as literals in that case — see lib/xitter.ts.
+ * Static fallback metadata. The name, handle and bio are owned by the feed and
+ * change without a deploy, so they are rendered in the header rather than
+ * duplicated here; these strings only describe the route.
  */
 export const metadata: Metadata = {
   title: 'Rahul Gandhi',
@@ -34,8 +34,9 @@ export default async function RahulGandhiPage() {
   let posts: Alert[] = [];
   let degraded = false;
 
-  // Profile lookups fail soft (monogram + no bio), so they must not be able to
-  // trip the degraded state that is meant to signal a Redis outage.
+  // Profile lookups fail soft (monogram, no bio), so they must not be able to
+  // trip the degraded state that is meant to signal a Redis outage. The Redis
+  // read is wrapped in its own IIFE for exactly that reason.
   const [profile] = await Promise.all([
     fetchProfile(),
     (async () => {
@@ -65,9 +66,10 @@ export default async function RahulGandhiPage() {
       <header className="mb-8 border-b border-black/10 pb-5 dark:border-white/10">
         <div className="flex items-start gap-4">
           {profile.avatar ? (
-            // Plain <img>: the URL is owned by pbs.twimg.com and can change
-            // host, so next/image would throw without a remotePatterns entry.
-            /* eslint-disable-next-line @next/next/no-img-element -- remote, host not known ahead of time */
+            // Plain <img>: the URL belongs to pbs.twimg.com and the host is not
+            // guaranteed, so next/image would throw without a remotePatterns
+            // entry. Fixed 64x64 box keeps the monogram fallback identical.
+            /* eslint-disable-next-line @next/next/no-img-element -- remote host is not known ahead of time */
             <img
               src={profile.avatar}
               alt=""
@@ -79,8 +81,6 @@ export default async function RahulGandhiPage() {
               className="h-16 w-16 shrink-0 rounded-full object-cover ring-1 ring-black/10 dark:ring-white/15"
             />
           ) : (
-            // Degraded fallback: identical footprint, so nothing reflows when
-            // the bridge comes back.
             <span
               aria-hidden
               className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-2xl font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900"
