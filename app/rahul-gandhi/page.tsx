@@ -120,7 +120,7 @@ export default async function RahulGandhiPage() {
           hint="The account has not published anything the bridge can read."
         />
       ) : (
-        <Timeline alerts={posts} />
+        <Timeline alerts={posts} avatar={profile.avatar} />
       )}
     </main>
   );
