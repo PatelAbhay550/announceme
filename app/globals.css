@@ -19,8 +19,15 @@
   }
 }
 
+html {
+  color-scheme: light dark;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  /* No font-family here on purpose. This previously hardcoded Arial,
+     which unconditionally shadowed the Geist variable next/font loads —
+     Geist only applied to elements that opted in via font-sans. The
+     font now comes from --font-sans on <body> in layout.tsx. */
 }
