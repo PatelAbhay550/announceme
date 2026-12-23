@@ -1,15 +1,14 @@
-import { Redis } from '@upstash/redis';
 import Link from 'next/link';
 import type { Metadata } from 'next';
-import { parseAlerts, initialFor, type Alert } from '@/lib/alerts';
-import { fetchProfile } from '@/lib/xitter';
+import { initialFor } from '@/lib/alerts';
+import { fetchFeed } from '@/lib/xitter';
 import { DegradedState, EmptyState } from '@/components/states';
 import { Timeline } from '@/components/timeline';
 
 /**
- * `lrange` is not a `fetch()`, so it does not opt the route into dynamic
- * rendering on its own. Without this window the build-time snapshot would be
- * served forever.
+ * Load-bearing, and now doubly so: the feed is a `fetch()`, so it would opt the
+ * route into dynamic rendering. This window keeps the page prerendered and
+ * refreshed at most every 60s instead of rendered per request.
  */
 export const revalidate = 60;
 
@@ -24,30 +23,9 @@ export const metadata: Metadata = {
   alternates: { canonical: '/rahul-gandhi' },
 };
 
-/** Redis list this route reads. Written by the (still missing) ingest layer. */
-const LIST_KEY = 'rahul_gandhi_tweets';
-
-/** Inclusive range: 0..49 returns 50 entries, not 51. */
-const LIMIT = 50;
-
 export default async function RahulGandhiPage() {
-  let posts: Alert[] = [];
-  let degraded = false;
-
-  // Profile lookups fail soft (monogram, no bio), so they must not be able to
-  // trip the degraded state that is meant to signal a Redis outage. The Redis
-  // read is wrapped in its own IIFE for exactly that reason.
-  const [profile] = await Promise.all([
-    fetchProfile(),
-    (async () => {
-      try {
-        const raw = await Redis.fromEnv().lrange(LIST_KEY, 0, LIMIT - 1);
-        posts = parseAlerts(raw as unknown[]);
-      } catch {
-        degraded = true;
-      }
-    })(),
-  ]);
+  const feed = await fetchFeed();
+  const { profile, posts } = feed;
 
   return (
     <main className="mx-auto w-full max-w-2xl px-5 py-10 font-sans">
@@ -129,17 +107,17 @@ export default async function RahulGandhiPage() {
 
         {posts.length > 0 && (
           <p className="mt-4 text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
-            {posts.length} {posts.length === 1 ? 'post' : 'posts'} collected
+            {posts.length} {posts.length === 1 ? 'post' : 'posts'} in the feed
           </p>
         )}
       </header>
 
-      {degraded ? (
+      {feed.failed ? (
         <DegradedState />
       ) : posts.length === 0 ? (
         <EmptyState
-          title="No posts collected yet"
-          hint="This profile fills in once posts have been gathered for it."
+          title="No posts in the feed"
+          hint="The account has not published anything the bridge can read."
         />
       ) : (
         <Timeline alerts={posts} />
