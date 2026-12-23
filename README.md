@@ -25,18 +25,30 @@ build-time snapshot would be served forever.
 If Redis is unreachable or the Upstash environment variables are missing, the read is caught
 and the page renders a degraded notice instead of a 500.
 
+### Profile header
+
+`/rahul-gandhi` reads its name, handle, bio and avatar from the account's RSS feed
+(`https://xitter.gq/rahulgandhi/rss`) in `lib/xitter.ts`. Channel `<title>` is split into
+name and handle, `<description>` supplies the bio, and the avatar comes from the channel's
+`<image><url>` block.
+
+Nothing about the account is stored in this repository, which matters for the avatar: a
+`pbs.twimg.com/profile_images/` URL embeds an upload id, so a pinned string would go stale the
+moment the account changed its photo. The lookup is cached for an hour and bounded by a 5s
+timeout; any failure falls back to the name, handle and monogram avatar.
+
 ## Data contract
 
 Each list entry may be either a JSON string or an object. Records that cannot be parsed, or
 that have no string `text`, are skipped rather than crashing the render.
 
-| Field    | Type     | Required | Notes                                          |
-| -------- | -------- | -------- | ---------------------------------------------- |
-| `text`   | string   | yes      | Body of the post                               |
-| `handle` | string   | no       | With or without a leading `@`                   |
-| `date`   | string   | no       | ISO 8601; defaults to now if missing            |
-| `link`   | string   | no       | Rendered as an "Open on X" link                 |
-| `images` | string[] | no       | Up to 4 `https://` URLs; rendered below the text |
+| Field    | Type     | Required | Notes                                             |
+| -------- | -------- | -------- | ------------------------------------------------- |
+| `text`   | string   | yes      | Body of the post                                  |
+| `handle` | string   | no       | With or without a leading `@`                      |
+| `date`   | string   | no       | ISO 8601; defaults to now if missing               |
+| `link`   | string   | no       | Rendered as an "Open on X" link                    |
+| `images` | string[] | no       | Up to 4 `https://` URLs; rendered below the text   |
 
 `image` (a single string) is accepted as a legacy alias for `images`. URLs that are not
 absolute `https://` are dropped before reaching `src`.
@@ -65,10 +77,11 @@ Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS v4 · `@upstas
 
 - **No writer in this repository.** Nothing here pushes to either Redis list; both feeds are
   populated by something outside it. Until that ingest path is located or built, both routes
-  render their empty state.
-- **`/rahul-gandhi` profile details are hardcoded.** X has no public read API, so `PROFILE` in
-  `app/rahul-gandhi/page.tsx` is edited by hand, and the avatar is a monogram rather than a
-  fetched image.
+  render their empty state — including `/rahul-gandhi`, whose header is live but whose post
+  list is not.
+- **The profile feed is a third-party bridge.** `xitter.gq` is unaffiliated with X and could
+  change shape or disappear. Parsing is deliberately shallow and every failure path returns
+  the fallback profile rather than throwing.
 - **No Telegram integration in this repository.** An earlier version of the empty-state copy
   claimed notifications were active; that claim has been removed.
 - No cron configuration (`vercel.json`) is committed, and `rss-parser` is a dependency that
